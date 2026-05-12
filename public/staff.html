@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>員工任務</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800">
+<div class="max-w-md mx-auto p-4 space-y-4">
+  <header class="flex items-center justify-between">
+    <h1 class="text-2xl font-bold">今日任務</h1>
+    <a href="/owner.html" class="text-sm text-blue-600 underline">老闆頁</a>
+  </header>
+  <p class="text-sm text-slate-500" id="dateLabel"></p>
+
+  <div class="bg-white rounded-xl shadow p-3 flex gap-2">
+    <button data-emp="A" class="emp-btn flex-1 py-2 rounded-lg border font-medium">員工 A</button>
+    <button data-emp="B" class="emp-btn flex-1 py-2 rounded-lg border font-medium">員工 B</button>
+  </div>
+
+  <div class="bg-white rounded-xl shadow p-3 flex gap-2">
+    <button data-shift="opening" class="shift-btn flex-1 py-2 rounded-lg border font-medium">🌅 開店</button>
+    <button data-shift="closing" class="shift-btn flex-1 py-2 rounded-lg border font-medium">🌙 收攤</button>
+  </div>
+
+  <section class="bg-white rounded-xl shadow p-4">
+    <h2 class="font-semibold mb-3" id="shiftTitle">請選擇班別</h2>
+    <ul id="taskList" class="space-y-2"></ul>
+  </section>
+
+  <p id="hint" class="text-xs text-slate-400 text-center">先選身分跟班別</p>
+</div>
+
+<script>
+let state = null;
+let me = localStorage.getItem('employee') || null;
+let shift = localStorage.getItem('shift') || null;
+
+async function refresh() {
+  const r = await fetch('/api/today');
+  state = await r.json();
+  document.getElementById('dateLabel').textContent = `日期：${state.date}`;
+  renderEmp();
+  renderShift();
+  renderTasks();
+}
+
+function renderEmp() {
+  document.querySelectorAll('.emp-btn').forEach(b => {
+    b.classList.toggle('bg-blue-600', b.dataset.emp === me);
+    b.classList.toggle('text-white', b.dataset.emp === me);
+    b.classList.toggle('border-blue-600', b.dataset.emp === me);
+  });
+}
+
+function renderShift() {
+  document.querySelectorAll('.shift-btn').forEach(b => {
+    b.classList.toggle('bg-slate-800', b.dataset.shift === shift);
+    b.classList.toggle('text-white', b.dataset.shift === shift);
+  });
+  document.getElementById('shiftTitle').textContent =
+    shift === 'opening' ? '🌅 開店工作' : shift === 'closing' ? '🌙 收攤工作' : '請選擇班別';
+}
+
+function renderTasks() {
+  const list = document.getElementById('taskList');
+  list.innerHTML = '';
+  if (!me || !shift) {
+    document.getElementById('hint').textContent = '先選身分跟班別';
+    return;
+  }
+  document.getElementById('hint').textContent = `身分：員工 ${me}　|　班別：${shift === 'opening' ? '開店' : '收攤'}`;
+  const tasks = shift === 'opening' ? state.openingTasks : state.closingTasks;
+  for (const task of tasks) {
+    const info = state.tasks[task];
+    const claimedByMe = info?.claimedBy === me;
+    const claimedByOther = info && !claimedByMe;
+    const done = !!info?.completedAt;
+
+    const li = document.createElement('li');
+    li.className = 'flex items-center gap-3 border rounded-lg p-3';
+    if (done) li.classList.add('bg-emerald-50');
+    else if (claimedByMe) li.classList.add('bg-blue-50');
+    else if (claimedByOther) li.classList.add('bg-slate-100', 'opacity-60');
+
+    let badge = '';
+    if (done) badge = `<span class="text-xs text-emerald-700">✓ 已完成（員工 ${info.claimedBy}）</span>`;
+    else if (claimedByMe) badge = `<span class="text-xs text-blue-700">我認領中</span>`;
+    else if (claimedByOther) badge = `<span class="text-xs text-slate-500">員工 ${info.claimedBy} 已認領</span>`;
+
+    li.innerHTML = `
+      <input type="checkbox" class="w-5 h-5" ${info ? 'checked' : ''} ${done || claimedByOther ? 'disabled' : ''} data-action="claim" data-task="${task}" />
+      <div class="flex-1">
+        <div class="font-medium">${task}</div>
+        ${badge}
+      </div>
+      ${claimedByMe && !done ? `<button data-action="complete" data-task="${task}" class="text-xs bg-emerald-600 text-white px-3 py-1 rounded">完成</button>` : ''}
+      ${done && claimedByMe ? `<button data-action="uncomplete" data-task="${task}" class="text-xs text-slate-500 underline">取消完成</button>` : ''}
+    `;
+    list.appendChild(li);
+  }
+}
+
+document.addEventListener('click', async (e) => {
+  const t = e.target;
+  if (t.matches('.emp-btn')) {
+    me = t.dataset.emp;
+    localStorage.setItem('employee', me);
+    renderEmp(); renderTasks();
+  }
+  if (t.matches('.shift-btn')) {
+    shift = t.dataset.shift;
+    localStorage.setItem('shift', shift);
+    renderShift(); renderTasks();
+  }
+  if (t.dataset.action === 'complete') {
+    await fetch('/api/complete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: t.dataset.task, employee: me }),
+    });
+    refresh();
+  }
+  if (t.dataset.action === 'uncomplete') {
+    await fetch('/api/uncomplete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task: t.dataset.task }),
+    });
+    refresh();
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  if (e.target.dataset.action !== 'claim') return;
+  const task = e.target.dataset.task;
+  if (e.target.checked) {
+    await fetch('/api/claim', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task, employee: me }),
+    });
+  } else {
+    await fetch('/api/unclaim', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task }),
+    });
+  }
+  refresh();
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

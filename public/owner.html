@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>老闆後台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800">
+<div class="max-w-2xl mx-auto p-4 space-y-6">
+  <header class="flex items-center justify-between">
+    <h1 class="text-2xl font-bold">老闆後台</h1>
+    <nav class="text-sm space-x-3">
+      <a href="/staff.html" class="text-blue-600 underline">員工頁</a>
+      <a href="/view.html" class="text-blue-600 underline">檢視狀態</a>
+    </nav>
+  </header>
+  <p class="text-sm text-slate-500" id="dateLabel"></p>
+
+  <section class="bg-white rounded-xl shadow p-4 space-y-3">
+    <h2 class="text-lg font-semibold">退冰清單（輸入今日數量）</h2>
+    <div id="defrostInputs" class="grid grid-cols-2 gap-3"></div>
+    <button id="saveDefrost" class="w-full bg-blue-600 text-white rounded-lg py-2 font-medium">儲存退冰數量</button>
+    <p id="defrostStatus" class="text-sm text-emerald-600 h-5"></p>
+  </section>
+
+  <section class="bg-white rounded-xl shadow p-4 space-y-3">
+    <h2 class="text-lg font-semibold">今日勾選狀態</h2>
+    <div>
+      <h3 class="font-medium text-slate-700 mb-1">🌅 開店</h3>
+      <ul id="openingStatus" class="text-sm space-y-1"></ul>
+    </div>
+    <div>
+      <h3 class="font-medium text-slate-700 mb-1 mt-3">🌙 收攤</h3>
+      <ul id="closingStatus" class="text-sm space-y-1"></ul>
+    </div>
+  </section>
+</div>
+
+<script>
+let state = null;
+
+async function refresh() {
+  const r = await fetch('/api/today');
+  state = await r.json();
+  document.getElementById('dateLabel').textContent = `日期：${state.date}`;
+  renderDefrost();
+  renderStatus();
+}
+
+function renderDefrost() {
+  const box = document.getElementById('defrostInputs');
+  box.innerHTML = '';
+  for (const item of state.defrostItems) {
+    const val = state.defrost[item] ?? '';
+    const wrap = document.createElement('label');
+    wrap.className = 'flex items-center justify-between bg-slate-50 rounded-lg px-3 py-2';
+    wrap.innerHTML = `
+      <span class="font-medium">${item}</span>
+      <input type="number" min="0" step="1" value="${val}" data-item="${item}"
+        class="w-20 text-right border rounded px-2 py-1" />
+    `;
+    box.appendChild(wrap);
+  }
+}
+
+function renderStatus() {
+  const fmt = (t) => {
+    const info = state.tasks[t];
+    if (!info) return `<span class="text-slate-400">未認領</span>`;
+    const who = `員工 ${info.claimedBy}`;
+    if (info.completedAt) return `<span class="text-emerald-600">✓ ${who} 已完成</span>`;
+    return `<span class="text-amber-600">⏳ ${who} 認領中</span>`;
+  };
+  document.getElementById('openingStatus').innerHTML =
+    state.openingTasks.map(t => `<li class="flex justify-between"><span>${t}</span>${fmt(t)}</li>`).join('');
+  document.getElementById('closingStatus').innerHTML =
+    state.closingTasks.map(t => `<li class="flex justify-between"><span>${t}</span>${fmt(t)}</li>`).join('');
+}
+
+document.getElementById('saveDefrost').addEventListener('click', async () => {
+  const inputs = document.querySelectorAll('#defrostInputs input');
+  const quantities = {};
+  inputs.forEach(i => quantities[i.dataset.item] = i.value);
+  const r = await fetch('/api/defrost', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ quantities }),
+  });
+  if (r.ok) {
+    document.getElementById('defrostStatus').textContent = '已儲存 ✓';
+    setTimeout(() => document.getElementById('defrostStatus').textContent = '', 2000);
+    refresh();
+  }
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
